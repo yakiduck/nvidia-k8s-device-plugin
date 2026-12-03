@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-FROM golang:1.27.4 AS base
+FROM hub.easystack.cn/multiarch/golang:1.27.2 AS base
 
 # The devel image is used for local development.
 FROM base AS devel
@@ -20,7 +20,7 @@ FROM base AS devel
 WORKDIR /work
 COPY * .
 
-ARG GOPROXY="https://proxy.golang.org,direct"
+ARG GOPROXY="http://goproxy.easystack.io,direct"
 ENV GOPROXY=$GOPROXY
 
 RUN make install-tools
@@ -31,6 +31,11 @@ RUN git config --file=/.gitconfig --add safe.directory /work
 
 # The build image is used to build the device plugin applications.
 FROM base AS build
+
+# The internal Go image does not include the C toolchain required by go-nvml.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends gcc libc6-dev \
+ && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /build
 COPY . .
@@ -43,7 +48,7 @@ RUN make PREFIX=/artifacts cmds
 # Build a static busybox layout: one binary plus applet symlinks (sh, rm,
 # ln, sleep, cat, ...) so PATH-resolved commands in init-container wrappers
 # and lifecycle hooks keep working on the non-*-dev* distroless base.
-FROM busybox:1.37.0-musl AS shell
+FROM hub.easystack.cn/multiarch/busybox:1.37.0-musl AS shell
 RUN mkdir /busybox \
  && cp /bin/busybox /busybox/busybox \
  && /busybox/busybox --install -s /busybox
@@ -55,7 +60,7 @@ RUN mkdir /busybox \
 COPY hack/check-busybox-prefer-applets.sh /tmp/check-busybox-prefer-applets.sh
 RUN /tmp/check-busybox-prefer-applets.sh /busybox/busybox
 
-FROM nvcr.io/nvidia/distroless/go:v4.2.1 AS application
+FROM hub.easystack.cn/multiarch/go:v4.2.1 AS application
 
 USER 0:0
 

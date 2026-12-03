@@ -1,0 +1,37 @@
+# 在仓库根目录执行；将 your-namespace 替换为实际镜像仓库命名空间。
+
+# 单架构构建
+# x86 构建使用 ARCH=amd64，ARM 构建使用 ARCH=arm64。
+# 默认只构建镜像；需要在对应架构的主机上执行，或预先配置跨架构构建环境。
+make -f deployments/container/Makefile build \
+    REGISTRY=hub.easystack.cn/your-namespace \
+    VERSION=v0.20.2-es \
+    ARCH=amd64
+
+# 产物：hub.easystack.cn/your-namespace/k8s-device-plugin:v0.20.2-es
+# IMAGE_TAG 默认等于 VERSION，可单独覆盖。
+# 构建后推送：在上述命令末尾增加 PUSH_ON_BUILD=true，并提前登录镜像仓库。
+
+# 多架构构建并推送（linux/amd64 + linux/arm64）
+# 需要 Docker Buildx，以及支持这两个平台的 builder。
+# 当前 Dockerfile 在目标架构容器内编译，需要对应架构节点或已配置 QEMU/binfmt。
+# 若尚无可用 builder，可创建 docker-container 类型的 builder：
+docker buildx create --name multiarch --driver docker-container --use
+docker buildx inspect --bootstrap
+
+# 确认 builder 的 Platforms 包含 linux/amd64 和 linux/arm64，并登录镜像仓库。
+docker login hub.easystack.cn
+make -f deployments/container/Makefile build \
+    BUILDX_BUILDER=multiarch \
+    DOCKER="docker buildx" \
+    BUILD_MULTI_ARCH_IMAGES=true \
+    PUSH_ON_BUILD=true \
+    REGISTRY=hub.easystack.cn/multiarch \
+    VERSION=$(git branch --show-current)
+
+# 产物：同一标签下的 amd64、arm64 镜像及多架构索引，直接推送到镜像仓库。
+# 平台列表由 DOCKER_BUILD_PLATFORM_OPTIONS 控制，默认 --platform=linux/amd64,linux/arm64。
+
+# 仅查看实际构建命令：在 make 后增加 -n。
+# 镜像由 deployments/container/Dockerfile 多阶段构建：
+# Go 镜像内编译程序，最终打包到 NVIDIA distroless 基础镜像。

@@ -24,7 +24,9 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
+	"github.com/fsnotify/fsnotify"
 	"github.com/prometheus/procfs"
 	cli "github.com/urfave/cli/v2"
 
@@ -340,6 +342,17 @@ func updateConfigName(config string, f *Flags) (string, error) {
 		return "", fmt.Errorf("error getting list of configuration files: %v", err)
 	}
 
+	// If an explicit config was passed in, check to see if it is available.
+	if config != "" {
+		if !files[config] {
+			// Node label updates can arrive before kubelet projects the new ConfigMap.
+			if err := waitForConfig(config, f, 90*time.Second); err != nil {
+				return "", fmt.Errorf("specified config %v does not exist: %w", config, err)
+			}
+		}
+		return config, nil
+	}
+
 	if len(files) == 0 {
 		return "", fmt.Errorf("no configuration files available")
 	}
@@ -347,14 +360,6 @@ func updateConfigName(config string, f *Flags) (string, error) {
 	filenames := make([]string, 0, len(files))
 	for f := range files {
 		filenames = append(filenames, f)
-	}
-
-	// If an explicit config was passed in, check to see if it is available.
-	if config != "" {
-		if !files[config] {
-			return "", fmt.Errorf("specified config %v does not exist", config)
-		}
-		return config, nil
 	}
 
 	// Otherwise, if an explicit default is set, check to see if it is available.
@@ -391,6 +396,49 @@ func updateConfigName(config string, f *Flags) (string, error) {
 	}
 
 	return "", fmt.Errorf("no config was set, no default was provided, and all fallbacks failed")
+}
+
+func waitForConfig(config string, f *Flags, timeout time.Duration) error {
+	watcher, err := fsnotify.NewWatcher()
+	if err != nil {
+		return fmt.Errorf("error creating config watcher: %w", err)
+	}
+	defer watcher.Close()
+
+	if err := watcher.Add(f.ConfigFileSrcdir); err != nil {
+		return fmt.Errorf("error watching config directory: %w", err)
+	}
+
+	klog.Infof("Specified config %v not found, waiting for ConfigMap volume update", config)
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+
+	for {
+		// Check after registering the watch so an update between the initial
+		// directory read and watcher.Add cannot be missed. Recheck on every
+		// event: new key symlinks may appear after the atomic ..data swap.
+		files, err := getConfigFileNameMap(f)
+		if err != nil {
+			return fmt.Errorf("error getting list of configuration files: %w", err)
+		}
+		if files[config] {
+			return nil
+		}
+
+		select {
+		case _, ok := <-watcher.Events:
+			if !ok {
+				return fmt.Errorf("config watcher events channel closed")
+			}
+		case err, ok := <-watcher.Errors:
+			if !ok {
+				return fmt.Errorf("config watcher errors channel closed")
+			}
+			return fmt.Errorf("error watching config directory: %w", err)
+		case <-timer.C:
+			return fmt.Errorf("timed out waiting for config %v after %v", config, timeout)
+		}
+	}
 }
 
 func updateSymlink(config string, f *Flags) (bool, error) {

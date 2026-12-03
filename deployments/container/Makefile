@@ -19,7 +19,7 @@ MKDIR    ?= mkdir
 ##### Global variables #####
 include $(CURDIR)/versions.mk
 
-GOPROXY ?= https://proxy.golang.org,direct
+GOPROXY ?= http://goproxy.easystack.io,direct
 
 ifeq ($(IMAGE_NAME),)
 IMAGE_NAME := $(REGISTRY)/$(DRIVER_NAME)
